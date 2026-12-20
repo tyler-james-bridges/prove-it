@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -52,6 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -59,3 +61,8 @@ jobs:
         with:
           command: node -e "process.stdout.write('prove-it action ok\n')"
           mode: head-passes
+      - name: Confirm proof is bound to the PR head
+        run: |
+          set -euo pipefail
+          HEAD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).headSha)")
+          test "$HEAD" = "${{ github.event.pull_request.head.sha }}"

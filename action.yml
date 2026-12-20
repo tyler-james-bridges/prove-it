@@ -48,16 +48,30 @@ runs:
           BASE_ARGS=(--base "$PROVE_IT_BASE")
         fi
         PR_ARGS=()
+        HEAD_ARGS=()
+        PR_HEAD="${{ github.event.pull_request.head.sha }}"
         if [ -n "${{ github.event.pull_request.number }}" ]; then
           PR_ARGS=(--pr "${{ github.event.pull_request.number }}")
+        fi
+        if [ -n "$PR_HEAD" ]; then
+          git fetch --no-tags origin "$PR_HEAD" || git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
+          HEAD_ARGS=(--head "$PR_HEAD")
         fi
         node "$ROOT/bin/prove-it.js" run \
           --mode "$MODE" \
           --out .prove-it \
           --repo "${{ github.repository }}" \
           "${PR_ARGS[@]}" \
+          "${HEAD_ARGS[@]}" \
           "${BASE_ARGS[@]}" \
           -- bash -lc "$PROVE_IT_COMMAND"
+        if [ -n "$PR_HEAD" ]; then
+          MANIFEST_HEAD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).headSha)")
+          if [ "$MANIFEST_HEAD" != "$PR_HEAD" ]; then
+            echo "proof.json headSha $MANIFEST_HEAD does not match PR head $PR_HEAD" >&2
+            exit 1
+          fi
+        fi
 
     - name: Upload proof artifacts
       uses: actions/upload-artifact@v4

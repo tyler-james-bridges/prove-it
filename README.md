@@ -62,7 +62,7 @@ prove-it post --pr 123 --draft draft.md --manifest .prove-it/proof.json --type c
     mode: head-passes
 ```
 
-The Action runs on Linux, uploads `proof.json` and `proof.png`, and posts or updates a commit-bound status comment. It does not approve the PR.
+The Action runs on Linux, uploads `proof.json` and `proof.png`, and posts or updates a commit-bound status comment. It does not approve the PR. Check out the pull request head SHA (`github.event.pull_request.head.sha`), not the merge commit; the Action also fetches that head and refuses to post if `proof.json` is bound to a different SHA.
 
 This repo's `.github/workflows/ci.yml` runs the test suite and dogfoods `prove-it run` + `prove-it verify`.
 
