@@ -1,0 +1,16 @@
+{
+  "name": "prove-it",
+  "version": "1.0.0",
+  "description": "CI-native PR proof harness: commit-bound proof manifests, headless capture, verified PR posting, and a harness-neutral agent skill.",
+  "license": "MIT",
+  "bin": {
+    "prove-it": "./bin/prove-it.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "prove-it": "node ./bin/prove-it.js"
+  }
+}

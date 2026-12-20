@@ -1,0 +1,6 @@
+node_modules/
+.prove-it/
+proof.json
+proof.png
+*.tgz
+.DS_Store
