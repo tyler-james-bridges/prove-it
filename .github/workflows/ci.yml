@@ -1,0 +1,68 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run test suite
+        run: npm test
+
+  dogfood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Dogfood prove-it run + verify
+        run: |
+          set -euo pipefail
+          node bin/prove-it.js run --mode head-passes --out .prove-it --repo "${{ github.repository }}" -- node -e "process.stdout.write('prove-it dogfood ok\n')"
+          node bin/prove-it.js verify .prove-it/proof.json --ref HEAD
+          test -s .prove-it/proof.json
+          test -s .prove-it/proof.png
+          node -e "
+            const fs = require('fs');
+            const png = fs.readFileSync('.prove-it/proof.png');
+            if (png.subarray(0,8).toString('hex') !== '89504e470d0a1a0a') process.exit(1);
+            const manifest = JSON.parse(fs.readFileSync('.prove-it/proof.json','utf8'));
+            if (manifest.schemaVersion !== 1 || manifest.verdict !== 'pass') process.exit(1);
+            console.log('dogfood ok', manifest.headSha, manifest.verdict);
+          "
+
+  action:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: ./
+        with:
+          command: node -e "process.stdout.write('prove-it action ok\n')"
+          mode: head-passes
+      - name: Confirm proof is bound to the PR head
+        run: |
+          set -euo pipefail
+          HEAD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).headSha)")
+          test "$HEAD" = "${{ github.event.pull_request.head.sha }}"

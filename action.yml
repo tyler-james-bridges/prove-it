@@ -1,0 +1,113 @@
+name: prove-it
+description: Run a commit-bound PR proof on Linux, upload proof.json and the PNG, and post a status comment. Approvals stay with humans.
+author: tyler-james-bridges
+
+inputs:
+  command:
+    description: Proof command to run on the checked-out head
+    required: true
+  mode:
+    description: head-passes or base-fails-head-passes
+    required: false
+    default: head-passes
+  base:
+    description: Base ref for base-fails-head-passes (defaults to the PR base SHA)
+    required: false
+    default: ''
+  post:
+    description: Post or update the commit-bound proof comment
+    required: false
+    default: 'true'
+  github-token:
+    description: Token used for gh api
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run proof
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PROVE_IT_COMMAND: ${{ inputs.command }}
+        PROVE_IT_MODE: ${{ inputs.mode }}
+        PROVE_IT_BASE: ${{ inputs.base }}
+      run: |
+        set -euo pipefail
+        ROOT="${GITHUB_ACTION_PATH}"
+        MODE="${PROVE_IT_MODE:-head-passes}"
+        BASE_ARGS=()
+        if [ "$MODE" = "base-fails-head-passes" ]; then
+          BASE_REF="${PROVE_IT_BASE}"
+          if [ -z "$BASE_REF" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          fi
+          BASE_ARGS=(--base "$BASE_REF")
+        elif [ -n "${PROVE_IT_BASE}" ]; then
+          BASE_ARGS=(--base "$PROVE_IT_BASE")
+        fi
+        PR_ARGS=()
+        HEAD_ARGS=()
+        PR_HEAD="${{ github.event.pull_request.head.sha }}"
+        if [ -n "${{ github.event.pull_request.number }}" ]; then
+          PR_ARGS=(--pr "${{ github.event.pull_request.number }}")
+        fi
+        if [ -n "$PR_HEAD" ]; then
+          git fetch --no-tags origin "$PR_HEAD" || git fetch --no-tags origin "pull/${{ github.event.pull_request.number }}/head"
+          HEAD_ARGS=(--head "$PR_HEAD")
+        fi
+        node "$ROOT/bin/prove-it.js" run \
+          --mode "$MODE" \
+          --out .prove-it \
+          --repo "${{ github.repository }}" \
+          "${PR_ARGS[@]}" \
+          "${HEAD_ARGS[@]}" \
+          "${BASE_ARGS[@]}" \
+          -- bash -lc "$PROVE_IT_COMMAND"
+        if [ -n "$PR_HEAD" ]; then
+          MANIFEST_HEAD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).headSha)")
+          if [ "$MANIFEST_HEAD" != "$PR_HEAD" ]; then
+            echo "proof.json headSha $MANIFEST_HEAD does not match PR head $PR_HEAD" >&2
+            exit 1
+          fi
+        fi
+
+    - name: Upload proof artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: prove-it-proof
+        path: |
+          .prove-it/proof.json
+          .prove-it/proof.png
+        if-no-files-found: error
+
+    - name: Post proof comment
+      if: ${{ inputs.post == 'true' && github.event.pull_request.number }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        ROOT="${GITHUB_ACTION_PATH}"
+        HASH=$(sha256sum .prove-it/proof.json | awk '{print $1}')
+        HEAD=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).headSha)")
+        VERDICT=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).verdict)")
+        MODE=$(node -e "console.log(JSON.parse(require('fs').readFileSync('.prove-it/proof.json','utf8')).mode)")
+        cat > .prove-it/draft.md <<EOF
+        prove-it ran the proof command on head ${HEAD}. mode ${MODE}, verdict ${VERDICT}.
+        proof.json sha256: ${HASH}
+        EOF
+        # The heredoc above is indented by YAML; rewrite without leading spaces.
+        node -e "
+          const fs = require('fs');
+          const text = fs.readFileSync('.prove-it/draft.md','utf8').split('\n').map(l => l.replace(/^ +/, '')).join('\n');
+          fs.writeFileSync('.prove-it/draft.md', text);
+        "
+        node "$ROOT/bin/prove-it.js" lint-draft .prove-it/draft.md --manifest .prove-it/proof.json
+        node "$ROOT/bin/prove-it.js" post \
+          --pr "${{ github.event.pull_request.number }}" \
+          --repo "${{ github.repository }}" \
+          --draft .prove-it/draft.md \
+          --manifest .prove-it/proof.json \
+          --type comment
